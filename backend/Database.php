@@ -209,6 +209,37 @@ function db_init_schema(PDO $db)
                 INDEX idx_bp_type (type),
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        ",
+        'oso_ahia_posts' => "
+            CREATE TABLE IF NOT EXISTS oso_ahia_posts (
+                id VARCHAR(24) PRIMARY KEY,
+                user_id VARCHAR(24) NOT NULL,
+                type VARCHAR(10) NOT NULL,
+                title VARCHAR(255) NOT NULL,
+                description TEXT,
+                price DECIMAL(10,2) NULL,
+                location VARCHAR(255),
+                contact_phone VARCHAR(50),
+                status VARCHAR(20) DEFAULT 'active',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_oap_status_created (status, created_at),
+                INDEX idx_oap_user (user_id),
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        ",
+        'push_subscriptions' => "
+            CREATE TABLE IF NOT EXISTS push_subscriptions (
+                id VARCHAR(24) PRIMARY KEY,
+                user_id VARCHAR(24) NULL,
+                endpoint TEXT NOT NULL,
+                p256dh TEXT NOT NULL,
+                auth TEXT NOT NULL,
+                user_agent VARCHAR(255),
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_ps_user (user_id),
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
         "
     ];
 

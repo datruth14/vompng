@@ -1,9 +1,10 @@
 <?php
 /*
- * Home page template for unauthenticated visitors.
+ * About page template. Shows vomp's company / platform information and
+ * the original marketing content that previously served as the homepage.
  */
 
-$pageTitle = 'Home - vomp';
+$pageTitle = 'About vomp';
 ob_start();
 ?>
 

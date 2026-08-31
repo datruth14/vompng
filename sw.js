@@ -7,11 +7,41 @@ const STATIC = [
   '/manifest.json'
 ];
 
-self.addEventListener('install', (e) => {
+self.addEventListener('push', (e) => {
+  let data = {};
+  try {
+    data = e.data ? e.data.json() : {};
+  } catch (err) {
+    try { data = { title: 'vomp', body: e.data ? e.data.text() : '' }; } catch (e2) {}
+  }
+
+  const title = data.title || 'New Oso Ahia Post';
+  const options = {
+    body: data.body || 'A new post just dropped in Oso Ahia.',
+    icon: '/assets/img/icon-192.png',
+    badge: '/assets/img/icon-192.png',
+    data: { clickUrl: data.clickUrl || '/', type: data.type || 'oso_ahia' },
+    vibrate: [200, 100, 200, 100, 200],
+    requireInteraction: true,
+    tag: 'oso-ahia-' + Date.now()
+  };
+
+  e.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener('notificationclick', (e) => {
+  const clickUrl = (e.notification.data && e.notification.data.clickUrl) || '/';
+  e.notification.close();
   e.waitUntil(
-    caches.open(CACHE).then((c) => c.addAll(STATIC)).then(() => self.skipWaiting())
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+      for (const c of list) {
+        if ('focus' in c) { c.focus(); c.navigate(clickUrl); return; }
+      }
+      return clients.openWindow(clickUrl);
+    })
   );
 });
+
 
 self.addEventListener('activate', (e) => {
   e.waitUntil(

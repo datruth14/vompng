@@ -1,7 +1,7 @@
 # VomP — Agent Guide
 
 ## Overview
-VomP is a PHP-based marketplace platform where sellers create stores, list products, and receive orders via WhatsApp. It has evolved into a full platform with a token economy (Vomp Coins), bill payment services (VTU.NG), web games (GPTokens), store analytics, admin panel, and PWA support.
+VomP is a PHP-based marketplace platform where sellers create stores, list products, and receive orders via WhatsApp. It has evolved into a full platform with a token economy (Vomp Coins), bill payment services (VTU.NG), web games (GPTokens), store analytics, admin panel, and PWA support. The homepage is an **Oso Ahia Portal** — a real-time virtual open market where registered users post buy/sell offers with an offer price, and every registered user is pinged (in-app ringtone + browser push) the moment a new post drops.
 
 ## Tech Stack
 - **Backend:** Vanilla PHP (no framework), **MySQL** via PDO (migrated from SQLite)
@@ -31,6 +31,8 @@ backend/
   Store.php            - Store CRUD + lookup by slug/owner + search
   Product.php          - Product CRUD + search + category filter
   Token.php            - Token purchase, transfer, withdraw, balance, transaction history (TOKEN_PRICE_PER_UNIT=20, TOKEN_MINIMUM=50)
+  OsoAhia.php          - Oso Ahia post create/list/poll + notify (OSO_AHIA_POST_COST=10, oso_ahia_post_card)
+  WebPush.php          - VAPID + RFC 8291 aes128gcm web push sender + subscription store (webpush_*)
   Paystack.php         - Paystack payment gateway + Transfer API (initialize, verify, list banks, resolve account, transfer)
   BillPayment.php      - All VTU.NG helpers + Vomp Coin deduction logic (BILL_COMMISSION_PERCENT=5)
   Order.php            - Order CRUD (vendor order tracking)
@@ -40,7 +42,8 @@ backend/
   prune_sessions.php   - CLI script to clean expired sessions (cron)
 frontend/
   layout.php           - Main HTML shell, nav, FAB drawer, theme toggle, GA4, PWA install, autoFitText
-  home.php             - Landing page (unauthenticated)
+  oso_ahia.php         - Oso Ahia Portal (homepage): live buy/sell feed, post form, in-app ping + polling, ringtone, push subscription
+  about.php            - About page: original marketing/platform content (moved from the old homepage)
   onboarding.php       - Registration/onboarding
   register.php         - Registration form
   login.php            - Login page
@@ -64,7 +67,6 @@ frontend/
   game_exchange.php    - GPToken to VompCoin exchange page
   tokens.php           - Standalone token purchase/transfer/withdraw page (no store required)
   stores.php           - Browse all storefronts
-  tokens.php           - Token management (buy/transfer/withdraw) at user level
 admin/
   dashboard.php        - Admin dashboard (stats + commission)
   users.php            - User management
@@ -114,7 +116,8 @@ logs/
 All requests go through `index.php`. `.htaccess` serves static assets directly and skips rewrite for existing .php files (API files served directly, not through index.php). `router.php` is for the PHP built-in server.
 
 Routes in `index.php`:
-- `GET /` → home page
+- `GET /` → Oso Ahia Portal (homepage): live buy/sell feed + post form
+- `GET /about` → About page (original home content)
 - `GET /login`, `/register`, `/onboarding`, `/forgot-password`, `/reset-password` → auth pages
 - `GET /dashboard` → store list + stats
 - `GET /dashboard/create-store` → create additional store
@@ -135,6 +138,8 @@ Routes in `index.php`:
 - `GET /admin` → admin dashboard
 - `GET /admin/users|stores|products|orders|email` → admin management pages
 - `GET /admin/backfill-bill-commission` → one-time bill commission backfill
+- `GET /api/oso_ahia_feed.php` → public Oso Ahia feed (`?since=` for polling)
+- `GET /api/oso_ahia_subscribe.php?endpoint=` → unsubscribe push subscription
 - `POST /api/*` → API handlers (all API files are self-contained with require_once chains)
 
 Auth guards: Dashboard/*, orders, profile, tokens, bill-payment, game/exchange require authentication (redirect to /login). Login/register redirect authenticated users to /dashboard. Admin/* guarded by `auth_is_admin()`.
@@ -188,6 +193,12 @@ The `index.php` router sets variables (e.g. `$store`, `$products`, `$transaction
 ### Product Categories
 - `id` VARCHAR(24) PK, `name` VARCHAR(100), `sort_order` INT
 
+### Oso Ahia Posts
+- `id` VARCHAR(24) PK, `user_id` VARCHAR(24), `type` VARCHAR(10) (sell/buy), `title`, `description`, `price` DECIMAL(10,2), `location`, `contact_phone`, `status` VARCHAR(20) DEFAULT 'active', `created_at`
+
+### Push Subscriptions
+- `id` VARCHAR(24) PK, `user_id` VARCHAR(24), `endpoint` TEXT, `p256dh` TEXT, `auth` TEXT, `created_at` (unique per user-endpoint pair)
+
 IDs are generated with `bin2hex(random_bytes(12))` (24-char hex).
 
 ## API Endpoints (POST)
@@ -210,6 +221,9 @@ IDs are generated with `bin2hex(random_bytes(12))` (24-char hex).
 | `/api/game_submit_score.php` | Yes | Submit game score (adds to users.gptokens) |
 | `/api/game_exchange.php` | Yes | Exchange 1M GPTokens for 50 Vomp Coins (atomic) |
 | `/api/track_affiliate_click.php` | No | Record an affiliate click as an order ("Affiliate Visitor" as customer) |
+| `/api/oso_ahia_post.php` | Yes | Create an Oso Ahia post (deducts OSO_AHIA_POST_COST VC, then pings others) |
+| `/api/oso_ahia_feed.php` | No | Public Oso Ahia feed (GET, `?since=Y-m-d H:i:s` for new posts only) |
+| `/api/oso_ahia_subscribe.php` | Mixed | Save push subscription (POST, auth) / unsubscribe (GET/DELETE with `?endpoint=`, public) |
 | `/api/bill_payment.php` | Yes | Pay bill (airtime/data/electricity/tv/betting/epins, requires pin) |
 | `/api/resolve_account.php` | Yes | Resolve bank account number |
 | `/api/save_bank_details.php` | Yes | Save bank details on user profile |
@@ -261,6 +275,26 @@ IDs are generated with `bin2hex(random_bytes(12))` (24-char hex).
 - `token_history($storeId, $limit)`, `token_history_by_date()`
 - `token_user_history($userId, $limit)` — User-level transaction history
 - Constants: `TOKEN_PRICE_PER_UNIT` (20), `TOKEN_MINIMUM` (50)
+
+### OsoAhia.php
+- `oso_ahia_create_post($userId, $data)` — Validate + deduct OSO_AHIA_POST_COST VC atomically, insert post, then ping all other users
+- `oso_ahia_get_posts($limit)`, `oso_ahia_get_posts_since($since, $excludeUserId, $limit)`, `oso_ahia_get_post($id)`
+- `oso_ahia_with_authors($posts)` — Enrich posts with author name/phone (batch users query)
+- `oso_ahia_count()` — Total active posts
+- `oso_ahia_post_card($p)` — Server-side HTML card renderer (matches JS `renderPost()`)
+- `oso_ahia_notify($exceptUserId, $title, $body, $clickUrl)` — In-app-safe wrapper: triggers web push to all users except the poster
+- Constants: `OSO_AHIA_POST_COST` (10 VC), `OSO_AHIA_POLL_LIMIT` (10)
+
+### WebPush.php
+- `webpush_vapid_keys()` — Reads `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` env (URL-safe base64)
+- `webpush_configured()` — Whether VAPID keys are present
+- `webpush_save_subscription($userId, $endpoint, $p256dh, $auth)` / `webpush_delete_subscription($endpoint)`
+- `webpush_subscriptions_for_user($userId)` / `webpush_all_subscriptions_except($excludeUserId)`
+- `webpush_create_vapid_token($audience, $subject)` — ES256 JWT (DER signature from openssl_sign)
+- `webpush_send_to_subscription($sub, $title, $body, $clickUrl)` — RFC 8291 aes128gcm (ECDH via `openssl_pkey_derive`, manual HKDF)
+- `webpush_notify_all_except($excludeUserId, $title, $body, $clickUrl)` — Push to all subscribers except a user
+- Helpers: `webpush_b64url`, `webpush_ec_raw_point`, `webpush_pubkey_to_pem`, `webpush_pkey_export_to_pem_internal`, `webpush_hkdf_extract`/`webpush_hkdf_expand`
+- Optional: if VAPID not configured, push is skipped (in-app polling still works)
 
 ### Paystack.php
 - `paystack_load_config()`, `paystack_secret_key()`, `paystack_public_key()`
@@ -365,6 +399,16 @@ IDs are generated with `bin2hex(random_bytes(12))` (24-char hex).
 - `order_create()` in `backend/Order.php` generates order record with customer name/phone
 - Order tracking with date filtering + CSV export on `/orders` page
 
+## Oso Ahia Portal (Homepage)
+- Live virtual open market at `GET /` — registered users post sell/buy offers; all other registered users get pinged (in-app ringtone + web push)
+- **Posting:** `oso_ahia_create_post()` deducts `OSO_AHIA_POST_COST` (10 VC) from `users.token_balance` atomically and logs a `token_transactions` debit; returns `NO_TOKENS` if balance insufficient
+- **Any visitor browses the feed; only logged-in users can post** (post form hidden for guests; API requires auth)
+- **Feed:** `/api/oso_ahia_feed.php` (public GET, `?since=Y-m-d H:i:s`) returns only posts newer than `since` — used by the 4-second polling loop to prepend new cards and trigger the in-app ding-ding ringtone (Web Audio API: 880/660/1100/880 Hz sine)
+- **Live count badge:** displays `oso_ahia_count()` total active posts and refreshes on new posts
+- **Post cards:** `oso_ahia_post_card($p)` (server-side) must match the JS `renderPost()` (client-side) exactly
+- **Web push:** `oso_ahia_notify()` calls `webpush_notify_all_except()` to push a notification to every subscriber except the poster; degrades gracefully if `VAPID_*` keys are not configured
+- **Push subscription:** browser subscribes (with VAPID public key); stored by `webpush_save_subscription`; `pushsubscriptionchange` is intentionally NOT handled in `sw.js` (no valid static VAPID key in the static file)
+
 ## Dark/Light Mode
 - Persisted via localStorage, toggle saves preference then `location.reload()`
 - FOUC prevention via inline `<head>` script
@@ -407,7 +451,11 @@ VTU_NG_PASSWORD=your_vtung_password
 
 RESEND_API_KEY=re_xxx
 RESEND_FROM=vomp <noreply@domain.com>
+
+VAPID_PUBLIC_KEY=<url-safe base64>
+VAPID_PRIVATE_KEY=<url-safe base64>
 ```
+> Optional. Oso Ahia web push is skipped when `VAPID_*` keys are absent; in-app polling + ringtone still work.
 
 ## CI/CD Pipeline (GitHub Actions)
 
