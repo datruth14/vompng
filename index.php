@@ -12,6 +12,7 @@ require_once 'backend/Store.php';
 require_once 'backend/Product.php';
 require_once 'backend/Token.php';
 require_once 'backend/Admin.php';
+require_once 'backend/OsoAhia.php';
 
 $currentUser = auth_get_current_user();
 
@@ -93,7 +94,14 @@ if ($method === 'GET') {
                 header('Location: /marketplace');
                 exit;
             }
-            include 'frontend/home.php';
+            // Oso Ahia portal is now the homepage.
+            $posts = oso_ahia_with_authors(oso_ahia_get_posts(100));
+            $nextPollSince = date('Y-m-d H:i:s', time() - 5);
+            include 'frontend/oso_ahia.php';
+            break;
+
+        case $requestPath === 'about':
+            include 'frontend/about.php';
             break;
 
         case $requestPath === 'onboarding':
@@ -653,6 +661,14 @@ if ($method === 'GET') {
             include 'api/bill_variations.php';
             exit;
 
+        case $requestPath === 'api/oso_ahia_feed.php':
+            include 'api/oso_ahia_feed.php';
+            exit;
+
+        case $requestPath === 'api/oso_ahia_subscribe.php':
+            include 'api/oso_ahia_subscribe.php';
+            exit;
+
         case $requestPath === 'api/bill_payment.php':
             include 'api/bill_payment.php';
             exit;
@@ -743,6 +759,14 @@ if ($method === 'GET') {
             exit;
         case 'api/admin/send_email':
             include 'api/admin/send_email.php';
+            exit;
+        case 'api/oso_ahia_post':
+        case 'api/oso_ahia_post.php':
+            include 'api/oso_ahia_post.php';
+            exit;
+        case 'api/oso_ahia_subscribe':
+        case 'api/oso_ahia_subscribe.php':
+            include 'api/oso_ahia_subscribe.php';
             exit;
         default:
             http_response_code(404);
